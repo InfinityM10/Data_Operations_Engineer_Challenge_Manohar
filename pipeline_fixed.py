@@ -106,11 +106,9 @@ def normalize_gestational_age(ga_raw):
     return v, "decimal_weeks"
 
 def apply_ga_range(weeks):
-    """Anything outside the plausible scan window is not a usable GA."""
     return weeks.where(weeks.between(GA_MIN_WEEKS, GA_MAX_WEEKS))
 
 def parse_scan_dates(series):
-    """Four formats parsed with explicit format strings — no pandas guessing."""
     s = series.astype("string").str.strip()
     out = pd.Series(pd.NaT, index=s.index, dtype="datetime64[ns]")
     patterns = [
@@ -130,14 +128,40 @@ def parse_scan_dates(series):
         out[mask] = parsed
     return out
 
+# ----------------------------------------------------------------------------
+# Categorical normalisers
+# ----------------------------------------------------------------------------
 def normalize_device_manufacturer(name_raw):
-    pass
+    if pd.isna(name_raw):
+        return "Unknown"
+    name = re.sub(r"[^a-z0-9]", "", str(name_raw).lower())
+    if not name:
+        return "Unknown"
+    if name == "ge" or name.startswith("gehealthcare") or name.startswith("generalelectric"):
+        return "GE Healthcare"
+    if "philips" in name:
+        return "Philips"
+    if "samsung" in name:
+        return "Samsung"
+    if "canon" in name:
+        return "Canon Medical"
+    return str(name_raw).strip().title()
+
+_YES = {"y", "yes", "1", "true"}
+_NO = {"n", "no", "0", "false"}
+_TIER = {"high": "High", "normal": "Normal", "low": "Low"}
 
 def split_risk_flag(series):
-    pass
+    s = series.astype("string").str.strip().str.lower()
+    binary = pd.Series(pd.NA, index=s.index, dtype="boolean")
+    binary[s.isin(_YES)] = True
+    binary[s.isin(_NO)] = False
+    tier = s.map(_TIER).astype("string")
+    return binary, tier
 
 def normalize_outcome(series):
-    pass
+    s = series.astype("string").str.lower().str.replace(r"[^a-z]", "", regex=True)
+    return s.map({"livebirth": "LiveBirth", "stillbirth": "Stillbirth"}).astype("string")
 
 def clean_studies(studies):
     pass
