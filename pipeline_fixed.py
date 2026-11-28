@@ -77,9 +77,6 @@ def parse_notes(notes_raw):
     except json.JSONDecodeError:
         return {}, "json_unparseable"
 
-# ----------------------------------------------------------------------------
-# Gestational age
-# ----------------------------------------------------------------------------
 _WD_RE = re.compile(r"^(\d+)\s*w\s*(\d+)\s*d$")
 _WEEKS_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*weeks?$")
 
@@ -109,10 +106,29 @@ def normalize_gestational_age(ga_raw):
     return v, "decimal_weeks"
 
 def apply_ga_range(weeks):
-    pass
+    """Anything outside the plausible scan window is not a usable GA."""
+    return weeks.where(weeks.between(GA_MIN_WEEKS, GA_MAX_WEEKS))
 
 def parse_scan_dates(series):
-    pass
+    """Four formats parsed with explicit format strings — no pandas guessing."""
+    s = series.astype("string").str.strip()
+    out = pd.Series(pd.NaT, index=s.index, dtype="datetime64[ns]")
+    patterns = [
+        (r"^\d{4}-\d{2}-\d{2}$", "%Y-%m-%d"),
+        (r"^\d{4}-\d{2}-\d{2}T[\d:]+Z?$", None),
+        (r"^\d{1,2}/\d{1,2}/\d{4}$", "%m/%d/%Y"),
+        (r"^\d{1,2}-[A-Za-z]{3}-\d{4}$", "%d-%b-%Y"),
+    ]
+    for pat, fmt in patterns:
+        mask = s.str.match(pat, na=False)
+        if not mask.any():
+            continue
+        if fmt is None:
+            parsed = pd.to_datetime(s[mask], utc=True, errors="coerce").dt.tz_localize(None).dt.normalize()
+        else:
+            parsed = pd.to_datetime(s[mask], format=fmt, errors="coerce")
+        out[mask] = parsed
+    return out
 
 def normalize_device_manufacturer(name_raw):
     pass
