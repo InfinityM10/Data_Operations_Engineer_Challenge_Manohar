@@ -161,7 +161,7 @@ def normalize_outcome(series):
     return s.map({"livebirth": "LiveBirth", "stillbirth": "Stillbirth"}).astype("string")
 
 # ----------------------------------------------------------------------------
-# Table cleaning — studies (IDs, duplicates, GA)
+# Table cleaning — studies (complete)
 # ----------------------------------------------------------------------------
 def clean_studies(studies):
     studies = studies.copy()
@@ -198,7 +198,50 @@ def clean_studies(studies):
         act = {"days_converted": "divided by 7", "missing": "left NaN"}.get(src, "set NaN")
         dq("studies", "gestational_age_at_scan", label, (studies["ga_source"] == src).sum(), act)
 
+    # --- notes ---------------------------------------------------------------
+    parsed = studies["notes"].apply(parse_notes)
+    studies["notes_status"] = parsed.str[1]
+    ctx = parsed.str[0]
+    studies["twin"] = ctx.apply(lambda d: d.get("twin")).astype("boolean")
+    studies["presentation"] = ctx.apply(lambda d: d.get("presentation")).astype("string")
+    studies["notes_text"] = studies["notes"].where(studies["notes_status"] == "free_text")
+    dq("studies", "notes", "malformed JSON repaired", (studies["notes_status"] == "json_repaired").sum(),
+       "trailing comma / missing brace fixed")
+    dq("studies", "notes", "malformed JSON unrecoverable", (studies["notes_status"] == "json_unparseable").sum(),
+       "context left empty")
+
+    # --- scan date -----------------------------------------------------------
+    studies["scan_date_parsed"] = parse_scan_dates(studies["scan_date"])
+    dq("studies", "scan_date", "unparseable date", studies["scan_date_parsed"].isna().sum(), "left NaT")
+    future = studies["scan_date_parsed"] > pd.Timestamp.today().normalize()
+    dq("studies", "scan_date", "date in the future", future.sum(), "set NaT")
+    studies.loc[future, "scan_date_parsed"] = pd.NaT
+
+    # --- maternal age --------------------------------------------------------
+    age = pd.to_numeric(studies["maternal_age"], errors="coerce")
+    bad_age = age.notna() & ~age.between(*MATERNAL_AGE_RANGE)
+    dq("studies", "maternal_age", f"outside {MATERNAL_AGE_RANGE} (e.g. 3, 130)", bad_age.sum(),
+       "set NaN (not guessed: 3 could be 30 or 13)")
+    studies["maternal_age_clean"] = age.where(~bad_age)
+
+    # --- birth weight (grams) -----------------------------------------------
+    bw = pd.to_numeric(studies["birth_weight_g"], errors="coerce")
+    is_kg = bw.notna() & (bw < KG_CUTOFF)
+    dq("studies", "birth_weight_g", "recorded in kg (e.g. 3.62)", is_kg.sum(), "x1000")
+    bw = bw.where(~is_kg, bw * 1000.0)
+    bad_bw = bw.notna() & ~bw.between(*BIRTH_WEIGHT_G_RANGE)
+    dq("studies", "birth_weight_g", "implausible after unit fix", bad_bw.sum(), "set NaN")
+    studies["birth_weight_g_clean"] = bw.where(~bad_bw)
+    studies["birth_weight_unit_fixed"] = is_kg
+
+    # --- categoricals --------------------------------------------------------
+    studies["risk_flag_binary"], studies["risk_tier"] = split_risk_flag(studies["risk_flag"])
+    studies["outcome_clean"] = normalize_outcome(studies["outcome"])
+    dq("studies", "outcome", "missing (no outcome recorded)", studies["outcome_clean"].isna().sum(),
+       "left NaN (pending / lost to follow-up?)")
+    dq("studies", "patient_id", "missing patient id", studies["patient_id"].isna().sum(), "left NaN")
     return studies
+
 
 def clean_biometry(biometry):
     pass
