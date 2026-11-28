@@ -49,30 +49,46 @@ def dq(table, field, issue, n, action):
         log.info("DQ %s.%s: %s -> %d rows (%s)", table, field, issue, n, action)
 
 
-# ----------------------------------------------------------------------------
-# Loading
-# ----------------------------------------------------------------------------
 def load_data(studies_path, biometry_path):
     studies = pd.read_csv(studies_path, dtype=str)
     biometry = pd.read_csv(biometry_path, dtype=str)
     return studies, biometry
 
 
-# ----------------------------------------------------------------------------
-# Identifier normalisation
-# ----------------------------------------------------------------------------
 _ID_RE = re.compile(r"^\s*stu-?\s*0*(\d+)\s*$", re.IGNORECASE)
 
 
 def normalize_study_id(series):
-    """' stu-00415 ', 'STU00013', 'stu-00113' -> 'STU-00415' (5-digit zero-padded)."""
     num = series.astype("string").str.extract(_ID_RE, expand=False)
     out = "STU-" + num.str.zfill(5)
     return out
 
 
+# ----------------------------------------------------------------------------
+# Notes (JSON blob / free text)
+# ----------------------------------------------------------------------------
+def _repair_json(text):
+    t = text.strip()
+    if not t.endswith("}"):
+        t += "}"
+    t = re.sub(r",\s*}", "}", t)
+    return t
+
+
 def parse_notes(notes_raw):
-    pass
+    if pd.isna(notes_raw):
+        return {}, "none"
+    text = str(notes_raw).strip()
+    if not text.startswith("{"):
+        return {}, "free_text"
+    try:
+        return json.loads(text), "json_ok"
+    except json.JSONDecodeError:
+        pass
+    try:
+        return json.loads(_repair_json(text)), "json_repaired"
+    except json.JSONDecodeError:
+        return {}, "json_unparseable"
 
 
 def normalize_gestational_age(ga_raw):
