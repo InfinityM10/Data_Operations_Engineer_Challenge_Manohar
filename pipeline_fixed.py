@@ -43,15 +43,32 @@ DQ = []  # (table, field, issue, n_rows, action)
 
 def dq(table, field, issue, n, action):
     """Record a data-quality repair class (only if it happened)."""
-    pass
+    n = int(n)
+    if n > 0:
+        DQ.append({"table": table, "field": field, "issue": issue, "n_rows": n, "action": action})
+        log.info("DQ %s.%s: %s -> %d rows (%s)", table, field, issue, n, action)
 
 
+# ----------------------------------------------------------------------------
+# Loading
+# ----------------------------------------------------------------------------
 def load_data(studies_path, biometry_path):
-    pass
+    studies = pd.read_csv(studies_path, dtype=str)
+    biometry = pd.read_csv(biometry_path, dtype=str)
+    return studies, biometry
+
+
+# ----------------------------------------------------------------------------
+# Identifier normalisation
+# ----------------------------------------------------------------------------
+_ID_RE = re.compile(r"^\s*stu-?\s*0*(\d+)\s*$", re.IGNORECASE)
 
 
 def normalize_study_id(series):
-    pass
+    """' stu-00415 ', 'STU00013', 'stu-00113' -> 'STU-00415' (5-digit zero-padded)."""
+    num = series.astype("string").str.extract(_ID_RE, expand=False)
+    out = "STU-" + num.str.zfill(5)
+    return out
 
 
 def parse_notes(notes_raw):
