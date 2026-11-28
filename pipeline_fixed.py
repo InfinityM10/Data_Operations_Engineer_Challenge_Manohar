@@ -160,9 +160,6 @@ def normalize_outcome(series):
     s = series.astype("string").str.lower().str.replace(r"[^a-z]", "", regex=True)
     return s.map({"livebirth": "LiveBirth", "stillbirth": "Stillbirth"}).astype("string")
 
-# ----------------------------------------------------------------------------
-# Table cleaning — studies (complete)
-# ----------------------------------------------------------------------------
 def clean_studies(studies):
     studies = studies.copy()
     n_raw = len(studies)
@@ -198,7 +195,6 @@ def clean_studies(studies):
         act = {"days_converted": "divided by 7", "missing": "left NaN"}.get(src, "set NaN")
         dq("studies", "gestational_age_at_scan", label, (studies["ga_source"] == src).sum(), act)
 
-    # --- notes ---------------------------------------------------------------
     parsed = studies["notes"].apply(parse_notes)
     studies["notes_status"] = parsed.str[1]
     ctx = parsed.str[0]
@@ -210,21 +206,18 @@ def clean_studies(studies):
     dq("studies", "notes", "malformed JSON unrecoverable", (studies["notes_status"] == "json_unparseable").sum(),
        "context left empty")
 
-    # --- scan date -----------------------------------------------------------
     studies["scan_date_parsed"] = parse_scan_dates(studies["scan_date"])
     dq("studies", "scan_date", "unparseable date", studies["scan_date_parsed"].isna().sum(), "left NaT")
     future = studies["scan_date_parsed"] > pd.Timestamp.today().normalize()
     dq("studies", "scan_date", "date in the future", future.sum(), "set NaT")
     studies.loc[future, "scan_date_parsed"] = pd.NaT
 
-    # --- maternal age --------------------------------------------------------
     age = pd.to_numeric(studies["maternal_age"], errors="coerce")
     bad_age = age.notna() & ~age.between(*MATERNAL_AGE_RANGE)
     dq("studies", "maternal_age", f"outside {MATERNAL_AGE_RANGE} (e.g. 3, 130)", bad_age.sum(),
        "set NaN (not guessed: 3 could be 30 or 13)")
     studies["maternal_age_clean"] = age.where(~bad_age)
 
-    # --- birth weight (grams) -----------------------------------------------
     bw = pd.to_numeric(studies["birth_weight_g"], errors="coerce")
     is_kg = bw.notna() & (bw < KG_CUTOFF)
     dq("studies", "birth_weight_g", "recorded in kg (e.g. 3.62)", is_kg.sum(), "x1000")
@@ -234,7 +227,6 @@ def clean_studies(studies):
     studies["birth_weight_g_clean"] = bw.where(~bad_bw)
     studies["birth_weight_unit_fixed"] = is_kg
 
-    # --- categoricals --------------------------------------------------------
     studies["risk_flag_binary"], studies["risk_tier"] = split_risk_flag(studies["risk_flag"])
     studies["outcome_clean"] = normalize_outcome(studies["outcome"])
     dq("studies", "outcome", "missing (no outcome recorded)", studies["outcome_clean"].isna().sum(),
@@ -243,8 +235,36 @@ def clean_studies(studies):
     return studies
 
 
+# ----------------------------------------------------------------------------
+# Biometry cleaning
+# ----------------------------------------------------------------------------
 def clean_biometry(biometry):
-    pass
+    biometry = biometry.copy()
+    biometry["study_id_raw"] = biometry["study_id"]
+    biometry["study_id"] = normalize_study_id(biometry["study_id"])
+    changed = biometry["study_id_raw"].astype("string") != biometry["study_id"]
+    dq("biometry", "study_id", "whitespace / case / missing hyphen in id", changed.sum(), "normalised")
+    dq("biometry", "study_id", "unparseable id", biometry["study_id"].isna().sum(), "row dropped")
+    biometry = biometry.dropna(subset=["study_id"])
+
+    for c in ["bpd_mm", "hc_mm", "ac_mm", "fl_mm"]:
+        v = pd.to_numeric(biometry[c], errors="coerce")
+        bad = v.notna() & (v <= 0)
+        dq("biometry", c, "non-positive measurement", bad.sum(), "set NaN")
+        biometry[c] = v.where(~bad)
+
+    biometry["device_manufacturer_clean"] = biometry["device_manufacturer"].apply(normalize_device_manufacturer)
+    dq("biometry", "device_manufacturer", "spelling variants collapsed",
+       (biometry["device_manufacturer"].astype("string").str.strip()
+        != biometry["device_manufacturer_clean"]).sum(), "mapped to 4 canonical vendors")
+
+    path = biometry["image_path"].astype("string")
+    fixed = path.str.replace(r"\s+", "", regex=True)
+    dq("biometry", "image_path", "whitespace inside path", (path.notna() & (path != fixed)).sum(), "stripped")
+    dq("biometry", "image_path", "missing path", path.isna().sum(), "left NaN")
+    biometry["image_path"] = fixed
+    return biometry
+
 
 def collapse_biometry(biometry):
     pass
