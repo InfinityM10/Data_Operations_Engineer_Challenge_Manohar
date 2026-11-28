@@ -128,9 +128,6 @@ def parse_scan_dates(series):
         out[mask] = parsed
     return out
 
-# ----------------------------------------------------------------------------
-# Categorical normalisers
-# ----------------------------------------------------------------------------
 def normalize_device_manufacturer(name_raw):
     if pd.isna(name_raw):
         return "Unknown"
@@ -163,8 +160,45 @@ def normalize_outcome(series):
     s = series.astype("string").str.lower().str.replace(r"[^a-z]", "", regex=True)
     return s.map({"livebirth": "LiveBirth", "stillbirth": "Stillbirth"}).astype("string")
 
+# ----------------------------------------------------------------------------
+# Table cleaning — studies (IDs, duplicates, GA)
+# ----------------------------------------------------------------------------
 def clean_studies(studies):
-    pass
+    studies = studies.copy()
+    n_raw = len(studies)
+
+    studies["study_id_raw"] = studies["study_id"]
+    studies["study_id"] = normalize_study_id(studies["study_id"])
+    dq("studies", "study_id", "unparseable id", studies["study_id"].isna().sum(), "row dropped")
+    studies = studies.dropna(subset=["study_id"])
+
+    dup_all = studies.duplicated(keep="first")
+    dq("studies", "(row)", "exact duplicate row", dup_all.sum(), "dropped, first kept")
+    studies = studies[~dup_all]
+
+    still_dup = studies["study_id"].duplicated(keep="first")
+    dq("studies", "study_id", "same id, CONFLICTING content", still_dup.sum(), "first kept -- needs human review")
+    studies = studies[~still_dup].copy()
+    log.info("studies: %d raw -> %d unique studies", n_raw, len(studies))
+
+    ga = studies["gestational_age_at_scan"].apply(normalize_gestational_age)
+    studies["gestational_age_raw"] = studies["gestational_age_at_scan"]
+    studies["ga_weeks_unfiltered"] = ga.str[0].astype(float)
+    studies["ga_source"] = ga.str[1]
+    studies["gestational_age_weeks"] = apply_ga_range(studies["ga_weeks_unfiltered"])
+    out_of_range = studies["ga_weeks_unfiltered"].notna() & studies["gestational_age_weeks"].isna()
+    studies.loc[out_of_range, "ga_source"] = "out_of_range"
+    for src, label in [
+        ("days_converted", "GA recorded in days"),
+        ("sentinel_nonpositive", "GA is -4 / non-positive sentinel"),
+        ("out_of_range", f"GA outside {GA_MIN_WEEKS:.0f}-{GA_MAX_WEEKS:.0f} wk"),
+        ("missing", "GA missing"),
+        ("unparseable", "GA unparseable"),
+    ]:
+        act = {"days_converted": "divided by 7", "missing": "left NaN"}.get(src, "set NaN")
+        dq("studies", "gestational_age_at_scan", label, (studies["ga_source"] == src).sum(), act)
+
+    return studies
 
 def clean_biometry(biometry):
     pass
