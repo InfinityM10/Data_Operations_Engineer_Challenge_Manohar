@@ -276,10 +276,6 @@ def merge_datasets(studies, biometry_one_row):
     dq("merge", "study_id", "biometry id has no matching study", len(orphans), "excluded from merge")
     return merged
 
-
-# ----------------------------------------------------------------------------
-# Validate merged — scan date vs image path cross-check
-# ----------------------------------------------------------------------------
 def validate_merged(merged):
     assert merged["study_id"].is_unique, "merged table must be one row per study"
     ym = merged["image_paths"].str.extract(r"/scans/(\d{4})/(\d{2})/")
@@ -294,8 +290,31 @@ def validate_merged(merged):
     return merged
 
 
+# ----------------------------------------------------------------------------
+# GA <-> biometry concordance
+# ----------------------------------------------------------------------------
 def add_ga_biometry_concordance(merged, tol=CONCORDANCE_TOLERANCE_WEEKS):
-    pass
+    """
+    Fits a linear BPD~GA model on trusted rows, then scores every study:
+    |recorded GA - biometry-implied GA| <= tol weeks -> ga_concordant = True.
+    """
+    trusted = (
+        merged["ga_source"].isin(["wd_format", "weeks_text", "decimal_weeks"])
+        & merged["gestational_age_weeks"].notna()
+        & merged["bpd_mm"].notna()
+    )
+    slope, intercept = np.polyfit(merged.loc[trusted, "gestational_age_weeks"], merged.loc[trusted, "bpd_mm"], 1)
+    merged["ga_from_bpd_weeks"] = (merged["bpd_mm"] - intercept) / slope
+    diff = (merged["gestational_age_weeks"] - merged["ga_from_bpd_weeks"]).abs()
+    conc = pd.Series(pd.NA, index=merged.index, dtype="boolean")
+    scored = diff.notna()
+    conc[scored] = diff[scored] <= tol
+    merged["ga_concordant"] = conc
+    log.info("BPD~GA fit on %d trusted rows: BPD = %.3f*GA + %.2f", trusted.sum(), slope, intercept)
+    dq("merge", "gestational_age", f"GA disagrees with biometry by > {tol:g} wk",
+       (merged["ga_concordant"] == False).sum(), "flagged only (not auto-corrected)")  # noqa: E712
+    return merged
+
 
 def flag_high_risk(merged, clinic_thresholds):
     pass
