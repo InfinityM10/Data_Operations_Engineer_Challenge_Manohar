@@ -266,13 +266,7 @@ def collapse_biometry(biometry):
        "averaged to one row per study")
     return agg
 
-
-# ----------------------------------------------------------------------------
-# Merge
-# ----------------------------------------------------------------------------
 def merge_datasets(studies, biometry_one_row):
-    """LEFT join studies <- biometry. An inner join silently discarded every
-    study without biometry; those are kept here and marked has_biometry=False."""
     merged = studies.merge(biometry_one_row, on="study_id", how="left", validate="one_to_one", indicator=True)
     merged["has_biometry"] = merged["_merge"].eq("both")
     merged = merged.drop(columns="_merge")
@@ -283,8 +277,22 @@ def merge_datasets(studies, biometry_one_row):
     return merged
 
 
+# ----------------------------------------------------------------------------
+# Validate merged — scan date vs image path cross-check
+# ----------------------------------------------------------------------------
 def validate_merged(merged):
-    pass
+    assert merged["study_id"].is_unique, "merged table must be one row per study"
+    ym = merged["image_paths"].str.extract(r"/scans/(\d{4})/(\d{2})/")
+    ok = (ym[0].astype(float) == merged["scan_date_parsed"].dt.year) & (
+        ym[1].astype(float) == merged["scan_date_parsed"].dt.month
+    )
+    has = ym[0].notna() & merged["scan_date_parsed"].notna()
+    merged["scan_date_matches_image_path"] = pd.Series(pd.NA, index=merged.index, dtype="boolean")
+    merged.loc[has, "scan_date_matches_image_path"] = ok[has]
+    dq("merge", "scan_date", "scan date disagrees with image-path year/month",
+       (merged["scan_date_matches_image_path"] == False).sum(), "flagged only")  # noqa: E712
+    return merged
+
 
 def add_ga_biometry_concordance(merged, tol=CONCORDANCE_TOLERANCE_WEEKS):
     pass
