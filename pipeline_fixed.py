@@ -235,9 +235,6 @@ def clean_studies(studies):
     return studies
 
 
-# ----------------------------------------------------------------------------
-# Biometry cleaning
-# ----------------------------------------------------------------------------
 def clean_biometry(biometry):
     biometry = biometry.copy()
     biometry["study_id_raw"] = biometry["study_id"]
@@ -266,8 +263,30 @@ def clean_biometry(biometry):
     return biometry
 
 
+# ----------------------------------------------------------------------------
+# Collapse biometry to one row per study
+# ----------------------------------------------------------------------------
 def collapse_biometry(biometry):
-    pass
+    """
+    Several studies have 2-3 measurement sets. Collapse to ONE row per study:
+    mean of each measurement, plus n_measurements and BPD spread.
+    """
+    g = biometry.groupby("study_id", sort=False)
+    agg = g.agg(
+        n_measurements=("study_id", "size"),
+        bpd_mm=("bpd_mm", "mean"),
+        hc_mm=("hc_mm", "mean"),
+        ac_mm=("ac_mm", "mean"),
+        fl_mm=("fl_mm", "mean"),
+        bpd_spread_mm=("bpd_mm", lambda x: x.max() - x.min()),
+        device_manufacturer_clean=("device_manufacturer_clean", lambda x: x.mode().iat[0]),
+        sonographer_ids=("sonographer_id", lambda x: "|".join(sorted(x.dropna().unique()))),
+        image_paths=("image_path", lambda x: "|".join(x.dropna().unique())),
+    ).reset_index()
+    dq("biometry", "study_id", "study has repeated measurement sets", (agg["n_measurements"] > 1).sum(),
+       "averaged to one row per study")
+    return agg
+
 
 def merge_datasets(studies, biometry_one_row):
     pass
