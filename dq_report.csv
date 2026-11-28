@@ -1,0 +1,18 @@
+table,field,issue,n_rows,action
+studies,(row),exact duplicate row,6,"dropped, first kept"
+studies,gestational_age_at_scan,GA recorded in days,62,divided by 7
+studies,gestational_age_at_scan,GA is -4 / non-positive sentinel,3,set NaN
+studies,gestational_age_at_scan,GA missing,20,left NaN
+studies,notes,malformed JSON repaired,22,trailing comma / missing brace fixed
+studies,maternal_age,"outside (12, 60) (e.g. 3, 130)",6,set NaN (not guessed: 3 could be 30 or 13)
+studies,birth_weight_g,recorded in kg (e.g. 3.62),31,x1000
+studies,outcome,missing (no outcome recorded),115,left NaN (pending / lost to follow-up?)
+studies,patient_id,missing patient id,10,left NaN
+biometry,study_id,whitespace / case / missing hyphen in id,60,normalised
+biometry,device_manufacturer,spelling variants collapsed,329,mapped to 4 canonical vendors
+biometry,image_path,whitespace inside path,33,stripped
+biometry,image_path,missing path,13,left NaN
+biometry,study_id,study has repeated measurement sets,8,averaged to one row per study
+merge,study_id,study has no biometry record,20,"kept (left join), has_biometry=False"
+merge,gestational_age,GA disagrees with biometry by > 3 wk,32,flagged only (not auto-corrected)
+flag,early_review_flag,flag unknown (GA or clinic threshold missing),23,"left <NA>, excluded from pct_flagged denominator"
