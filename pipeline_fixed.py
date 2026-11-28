@@ -21,9 +21,6 @@ import pandas as pd
 
 log = logging.getLogger("pipeline")
 
-# ----------------------------------------------------------------------------
-# Domain constants
-# ----------------------------------------------------------------------------
 GA_MIN_WEEKS, GA_MAX_WEEKS = 6.0, 42.0
 GA_DAYS_CUTOFF = 45
 MATERNAL_AGE_RANGE = (12, 60)
@@ -38,42 +35,32 @@ CLINIC_THRESHOLDS = pd.DataFrame(
     }
 )
 
-DQ = []  # (table, field, issue, n_rows, action)
-
+DQ = []
 
 def dq(table, field, issue, n, action):
-    """Record a data-quality repair class (only if it happened)."""
     n = int(n)
     if n > 0:
         DQ.append({"table": table, "field": field, "issue": issue, "n_rows": n, "action": action})
         log.info("DQ %s.%s: %s -> %d rows (%s)", table, field, issue, n, action)
-
 
 def load_data(studies_path, biometry_path):
     studies = pd.read_csv(studies_path, dtype=str)
     biometry = pd.read_csv(biometry_path, dtype=str)
     return studies, biometry
 
-
 _ID_RE = re.compile(r"^\s*stu-?\s*0*(\d+)\s*$", re.IGNORECASE)
-
 
 def normalize_study_id(series):
     num = series.astype("string").str.extract(_ID_RE, expand=False)
     out = "STU-" + num.str.zfill(5)
     return out
 
-
-# ----------------------------------------------------------------------------
-# Notes (JSON blob / free text)
-# ----------------------------------------------------------------------------
 def _repair_json(text):
     t = text.strip()
     if not t.endswith("}"):
         t += "}"
     t = re.sub(r",\s*}", "}", t)
     return t
-
 
 def parse_notes(notes_raw):
     if pd.isna(notes_raw):
@@ -90,70 +77,81 @@ def parse_notes(notes_raw):
     except json.JSONDecodeError:
         return {}, "json_unparseable"
 
+# ----------------------------------------------------------------------------
+# Gestational age
+# ----------------------------------------------------------------------------
+_WD_RE = re.compile(r"^(\d+)\s*w\s*(\d+)\s*d$")
+_WEEKS_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*weeks?$")
 
 def normalize_gestational_age(ga_raw):
-    pass
-
+    if pd.isna(ga_raw):
+        return np.nan, "missing"
+    s = str(ga_raw).strip().lower()
+    if s == "":
+        return np.nan, "missing"
+    m = _WD_RE.match(s)
+    if m:
+        w, d = int(m.group(1)), int(m.group(2))
+        if d > 6:
+            return np.nan, "invalid_days_part"
+        return w + d / 7.0, "wd_format"
+    m = _WEEKS_RE.match(s)
+    if m:
+        return float(m.group(1)), "weeks_text"
+    try:
+        v = float(s)
+    except ValueError:
+        return np.nan, "unparseable"
+    if v <= 0:
+        return np.nan, "sentinel_nonpositive"
+    if v > GA_DAYS_CUTOFF:
+        return v / 7.0, "days_converted"
+    return v, "decimal_weeks"
 
 def apply_ga_range(weeks):
     pass
 
-
 def parse_scan_dates(series):
     pass
-
 
 def normalize_device_manufacturer(name_raw):
     pass
 
-
 def split_risk_flag(series):
     pass
-
 
 def normalize_outcome(series):
     pass
 
-
 def clean_studies(studies):
     pass
-
 
 def clean_biometry(biometry):
     pass
 
-
 def collapse_biometry(biometry):
     pass
-
 
 def merge_datasets(studies, biometry_one_row):
     pass
 
-
 def validate_merged(merged):
     pass
-
 
 def add_ga_biometry_concordance(merged, tol=CONCORDANCE_TOLERANCE_WEEKS):
     pass
 
-
 def flag_high_risk(merged, clinic_thresholds):
     pass
-
 
 def summarize_by_clinic(merged):
     pass
 
-
 def plot_clinic_summary(summary, out_path="clinic_summary.png"):
     pass
 
-
 def main():
     pass
-
 
 if __name__ == "__main__":
     main()
