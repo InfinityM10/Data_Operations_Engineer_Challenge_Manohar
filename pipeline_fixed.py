@@ -289,15 +289,7 @@ def validate_merged(merged):
        (merged["scan_date_matches_image_path"] == False).sum(), "flagged only")  # noqa: E712
     return merged
 
-
-# ----------------------------------------------------------------------------
-# GA <-> biometry concordance
-# ----------------------------------------------------------------------------
 def add_ga_biometry_concordance(merged, tol=CONCORDANCE_TOLERANCE_WEEKS):
-    """
-    Fits a linear BPD~GA model on trusted rows, then scores every study:
-    |recorded GA - biometry-implied GA| <= tol weeks -> ga_concordant = True.
-    """
     trusted = (
         merged["ga_source"].isin(["wd_format", "weeks_text", "decimal_weeks"])
         & merged["gestational_age_weeks"].notna()
@@ -316,11 +308,41 @@ def add_ga_biometry_concordance(merged, tol=CONCORDANCE_TOLERANCE_WEEKS):
     return merged
 
 
+# ----------------------------------------------------------------------------
+# Early-review flag + clinic summary
+# ----------------------------------------------------------------------------
 def flag_high_risk(merged, clinic_thresholds):
-    pass
+    """
+    Vectorised via a single merge — O(n) instead of O(n*m) iterrows loop.
+    Three-valued: True / False / <NA> for unknown GA or unknown clinic.
+    """
+    merged = merged.merge(clinic_thresholds, on="clinic_id", how="left", validate="many_to_one")
+    known = merged["gestational_age_weeks"].notna() & merged["min_ga_weeks"].notna()
+    flag = pd.Series(pd.NA, index=merged.index, dtype="boolean")
+    flag[known] = merged.loc[known, "gestational_age_weeks"] < merged.loc[known, "min_ga_weeks"]
+    merged["early_review_flag"] = flag
+    dq("flag", "early_review_flag", "flag unknown (GA or clinic threshold missing)", flag.isna().sum(),
+       "left <NA>, excluded from pct_flagged denominator")
+    return merged
+
 
 def summarize_by_clinic(merged):
-    pass
+    g = merged.groupby("clinic_id")
+    summary = g.agg(
+        n_studies=("study_id", "nunique"),
+        n_with_biometry=("has_biometry", "sum"),
+        n_ga_known=("gestational_age_weeks", "count"),
+        avg_gestational_age=("gestational_age_weeks", "mean"),
+        avg_bpd_mm=("bpd_mm", "mean"),
+        n_flagged=("early_review_flag", lambda s: int(s.fillna(False).sum())),
+        n_flag_known=("early_review_flag", "count"),
+        n_concordance_scored=("ga_concordant", "count"),
+        n_concordant=("ga_concordant", lambda s: int(s.fillna(False).sum())),
+    ).reset_index()
+    summary["pct_flagged"] = summary["n_flagged"] / summary["n_flag_known"]
+    summary["pct_ga_concordant"] = summary["n_concordant"] / summary["n_concordance_scored"]
+    return summary
+
 
 def plot_clinic_summary(summary, out_path="clinic_summary.png"):
     pass
