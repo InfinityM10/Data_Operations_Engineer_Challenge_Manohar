@@ -163,21 +163,17 @@ def normalize_outcome(series):
 def clean_studies(studies):
     studies = studies.copy()
     n_raw = len(studies)
-
     studies["study_id_raw"] = studies["study_id"]
     studies["study_id"] = normalize_study_id(studies["study_id"])
     dq("studies", "study_id", "unparseable id", studies["study_id"].isna().sum(), "row dropped")
     studies = studies.dropna(subset=["study_id"])
-
     dup_all = studies.duplicated(keep="first")
     dq("studies", "(row)", "exact duplicate row", dup_all.sum(), "dropped, first kept")
     studies = studies[~dup_all]
-
     still_dup = studies["study_id"].duplicated(keep="first")
     dq("studies", "study_id", "same id, CONFLICTING content", still_dup.sum(), "first kept -- needs human review")
     studies = studies[~still_dup].copy()
     log.info("studies: %d raw -> %d unique studies", n_raw, len(studies))
-
     ga = studies["gestational_age_at_scan"].apply(normalize_gestational_age)
     studies["gestational_age_raw"] = studies["gestational_age_at_scan"]
     studies["ga_weeks_unfiltered"] = ga.str[0].astype(float)
@@ -194,7 +190,6 @@ def clean_studies(studies):
     ]:
         act = {"days_converted": "divided by 7", "missing": "left NaN"}.get(src, "set NaN")
         dq("studies", "gestational_age_at_scan", label, (studies["ga_source"] == src).sum(), act)
-
     parsed = studies["notes"].apply(parse_notes)
     studies["notes_status"] = parsed.str[1]
     ctx = parsed.str[0]
@@ -205,19 +200,16 @@ def clean_studies(studies):
        "trailing comma / missing brace fixed")
     dq("studies", "notes", "malformed JSON unrecoverable", (studies["notes_status"] == "json_unparseable").sum(),
        "context left empty")
-
     studies["scan_date_parsed"] = parse_scan_dates(studies["scan_date"])
     dq("studies", "scan_date", "unparseable date", studies["scan_date_parsed"].isna().sum(), "left NaT")
     future = studies["scan_date_parsed"] > pd.Timestamp.today().normalize()
     dq("studies", "scan_date", "date in the future", future.sum(), "set NaT")
     studies.loc[future, "scan_date_parsed"] = pd.NaT
-
     age = pd.to_numeric(studies["maternal_age"], errors="coerce")
     bad_age = age.notna() & ~age.between(*MATERNAL_AGE_RANGE)
     dq("studies", "maternal_age", f"outside {MATERNAL_AGE_RANGE} (e.g. 3, 130)", bad_age.sum(),
        "set NaN (not guessed: 3 could be 30 or 13)")
     studies["maternal_age_clean"] = age.where(~bad_age)
-
     bw = pd.to_numeric(studies["birth_weight_g"], errors="coerce")
     is_kg = bw.notna() & (bw < KG_CUTOFF)
     dq("studies", "birth_weight_g", "recorded in kg (e.g. 3.62)", is_kg.sum(), "x1000")
@@ -226,14 +218,12 @@ def clean_studies(studies):
     dq("studies", "birth_weight_g", "implausible after unit fix", bad_bw.sum(), "set NaN")
     studies["birth_weight_g_clean"] = bw.where(~bad_bw)
     studies["birth_weight_unit_fixed"] = is_kg
-
     studies["risk_flag_binary"], studies["risk_tier"] = split_risk_flag(studies["risk_flag"])
     studies["outcome_clean"] = normalize_outcome(studies["outcome"])
     dq("studies", "outcome", "missing (no outcome recorded)", studies["outcome_clean"].isna().sum(),
        "left NaN (pending / lost to follow-up?)")
     dq("studies", "patient_id", "missing patient id", studies["patient_id"].isna().sum(), "left NaN")
     return studies
-
 
 def clean_biometry(biometry):
     biometry = biometry.copy()
@@ -243,18 +233,15 @@ def clean_biometry(biometry):
     dq("biometry", "study_id", "whitespace / case / missing hyphen in id", changed.sum(), "normalised")
     dq("biometry", "study_id", "unparseable id", biometry["study_id"].isna().sum(), "row dropped")
     biometry = biometry.dropna(subset=["study_id"])
-
     for c in ["bpd_mm", "hc_mm", "ac_mm", "fl_mm"]:
         v = pd.to_numeric(biometry[c], errors="coerce")
         bad = v.notna() & (v <= 0)
         dq("biometry", c, "non-positive measurement", bad.sum(), "set NaN")
         biometry[c] = v.where(~bad)
-
     biometry["device_manufacturer_clean"] = biometry["device_manufacturer"].apply(normalize_device_manufacturer)
     dq("biometry", "device_manufacturer", "spelling variants collapsed",
        (biometry["device_manufacturer"].astype("string").str.strip()
         != biometry["device_manufacturer_clean"]).sum(), "mapped to 4 canonical vendors")
-
     path = biometry["image_path"].astype("string")
     fixed = path.str.replace(r"\s+", "", regex=True)
     dq("biometry", "image_path", "whitespace inside path", (path.notna() & (path != fixed)).sum(), "stripped")
@@ -262,15 +249,7 @@ def clean_biometry(biometry):
     biometry["image_path"] = fixed
     return biometry
 
-
-# ----------------------------------------------------------------------------
-# Collapse biometry to one row per study
-# ----------------------------------------------------------------------------
 def collapse_biometry(biometry):
-    """
-    Several studies have 2-3 measurement sets. Collapse to ONE row per study:
-    mean of each measurement, plus n_measurements and BPD spread.
-    """
     g = biometry.groupby("study_id", sort=False)
     agg = g.agg(
         n_measurements=("study_id", "size"),
@@ -288,8 +267,21 @@ def collapse_biometry(biometry):
     return agg
 
 
+# ----------------------------------------------------------------------------
+# Merge
+# ----------------------------------------------------------------------------
 def merge_datasets(studies, biometry_one_row):
-    pass
+    """LEFT join studies <- biometry. An inner join silently discarded every
+    study without biometry; those are kept here and marked has_biometry=False."""
+    merged = studies.merge(biometry_one_row, on="study_id", how="left", validate="one_to_one", indicator=True)
+    merged["has_biometry"] = merged["_merge"].eq("both")
+    merged = merged.drop(columns="_merge")
+    dq("merge", "study_id", "study has no biometry record", (~merged["has_biometry"]).sum(),
+       "kept (left join), has_biometry=False")
+    orphans = set(biometry_one_row["study_id"]) - set(studies["study_id"])
+    dq("merge", "study_id", "biometry id has no matching study", len(orphans), "excluded from merge")
+    return merged
+
 
 def validate_merged(merged):
     pass
